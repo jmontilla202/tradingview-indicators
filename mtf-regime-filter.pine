@@ -1,22 +1,170 @@
+
 //@version=6
-indicator("Imre's Multi-Timeframe Regime Filter", "MTF Regime", overlay = true)
+indicator(
+     "MTF Regime + Range Filter[Imre]",
+     "MTF Regime + Range Filter",
+     overlay=true
+)
 
-// ─── Inputs ───────────────────────────────────────────────────────────────
-grpDisp    = "Display Settings"
-tblPosIn   = input.string("Top Right", "Table Position", options = ["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"], group = grpDisp)
-fontSizeIn = input.string("Normal", "Font Size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = grpDisp)
-showLegend = input.bool(true, "Show Setup Recommendations", group = grpDisp)
+//=============================================================================
+// Inputs
+//=============================================================================
 
-grpColor   = "Colors"
-bullCol    = input.color(color.new(#26a69a, 0), "Bullish (OTFU)", group = grpColor)
-bearCol    = input.color(color.new(#ef5350, 0), "Bearish (OTFD)", group = grpColor)
-balCol     = input.color(color.new(#787b86, 0), "Balance",         group = grpColor)
-headerCol  = input.color(color.new(#1e222d, 0), "Header BG",       group = grpColor)
-textCol    = input.color(color.white,           "Text Color",      group = grpColor)
+string grpDisp = "Display Settings"
 
-// ─── Helpers ──────────────────────────────────────────────────────────────
-f_pos(s) =>
-    switch s
+string tblPosIn = input.string(
+     "Top Right",
+     "Table Position",
+     options=[
+         "Top Left",
+         "Top Center",
+         "Top Right",
+         "Middle Left",
+         "Middle Center",
+         "Middle Right",
+         "Bottom Left",
+         "Bottom Center",
+         "Bottom Right"
+     ],
+     group=grpDisp
+)
+
+string fontSizeIn = input.string(
+
+     "Normal",
+     "Font Size",
+     options=[
+         "Tiny",
+         "Small",
+         "Normal",
+         "Large",
+         "Huge"
+     ],
+
+     group=grpDisp
+)
+
+bool showLegend = input.bool(
+
+     true,
+     "Show Setup Recommendations",
+     group=grpDisp
+)
+
+string grpRange = "RTH and Globex Range Analysis"
+
+string sessionTz = input.string(
+     "America/New_York",
+     "Session Time Zone",
+     group=grpRange
+)
+
+string rthSession = input.session(
+     "0930-1600",
+
+     "RTH Session",
+     group=grpRange
+)
+
+string globexSession = input.session(
+     "1800-0930",
+     "Overnight Globex Session",
+     tooltip="The range resets when this session begins at 6:00 PM New York time.",
+     group=grpRange
+
+)
+
+int rthLookback = input.int(
+     20,
+     "RTH ADR Lookback",
+
+     minval=1,
+     maxval=100,
+     group=grpRange
+)
+
+int globexLookback = input.int(
+     20,
+     "Average Globex Lookback",
+     minval=1,
+     maxval=100,
+     group=grpRange
+)
+
+float compressionThreshold = input.float(
+     75.0,
+     "Compression Threshold (%)",
+     minval=10.0,
+     maxval=100.0,
+     step=5.0,
+     tooltip="A range at or below this percentage of its average is classified as compressed.",
+     group=grpRange
+
+)
+
+float expansionThreshold = input.float(
+     125.0,
+     "Expansion Threshold (%)",
+     minval=100.0,
+
+     maxval=300.0,
+     step=5.0,
+     tooltip="A Globex range at or above this percentage of average is classified as already expanded.",
+     group=grpRange
+)
+
+string grpColor = "Colors"
+
+
+color bullCol = input.color(
+     color.new(#26a69a, 0),
+     "Bullish (OTFU)",
+     group=grpColor
+)
+
+
+color bearCol = input.color(
+     color.new(#ef5350, 0),
+     "Bearish (OTFD)",
+     group=grpColor
+)
+
+color balCol = input.color(
+     color.new(#787b86, 0),
+     "Balance",
+     group=grpColor
+)
+
+color compressionCol = input.color(
+     color.new(#2962ff, 0),
+     "Compression",
+     group=grpColor
+)
+
+color expansionCol = input.color(
+     color.new(#ff9800, 0),
+     "Expansion",
+     group=grpColor
+)
+
+color headerCol = input.color(
+     color.new(#1e222d, 0),
+     "Header BG",
+     group=grpColor
+)
+
+color textCol = input.color(
+     color.white,
+     "Text Color",
+     group=grpColor
+)
+
+//=============================================================================
+// Helpers
+//=============================================================================
+
+f_pos(string value) =>
+    switch value
         "Top Left"      => position.top_left
         "Top Center"    => position.top_center
         "Top Right"     => position.top_right
@@ -26,154 +174,876 @@ f_pos(s) =>
         "Bottom Left"   => position.bottom_left
         "Bottom Center" => position.bottom_center
         "Bottom Right"  => position.bottom_right
-        =>                 position.top_right
+        => position.top_right
 
-f_font(s) =>
-    switch s
+f_font(string value) =>
+    switch value
         "Tiny"   => size.tiny
         "Small"  => size.small
         "Normal" => size.normal
         "Large"  => size.large
         "Huge"   => size.huge
-        =>          size.normal
+        => size.normal
 
-// ─── Regime Engine ────────────────────────────────────────────────────────
-// Returns regime state on the requested timeframe.
-//   1  = One Time Framing Up  (buyers in control)
+f_arrayAverage(array<float> values) =>
+    array.size(values) > 0
+         ? array.avg(values)
+         : na
 
-//  -1  = One Time Framing Down (sellers in control)
-//   0  = Balance
-//
-// Tracks the reference candle that started balance; balance ends only when
-// price closes above that ref-high (resume OTFU) or below ref-low (resume OTFD)
+
+f_points(float value) =>
+    na(value)
+         ? "N/A"
+         : str.tostring(value, "#.00") + " pts"
+
+f_percent(float value) =>
+    na(value)
+         ? "N/A"
+         : str.tostring(value, "#.0") + "%"
+
+//=============================================================================
+// Regime engine
+//=============================================================================
+
+// Returns:
+//   1 = One Time Framing Up
+//  -1 = One Time Framing Down
+//   0 = Balance
 
 f_regime() =>
-    var int   state    = 0        // last confirmed regime
-    var float refHigh  = na       // balance anchor high
-    var float refLow   = na       // balance anchor low
+    var int state = 0
+    var float refHigh = na
+    var float refLow = na
 
-    // Use previous *confirmed* candle vs the one before it
-    h1 = high[1], l1 = low[1], c1 = close[1]
-    h2 = high[2], l2 = low[2]
 
-    otfu_strict = h1 > h2 and l1 > l2 and c1 > h2
-    otfd_strict = l1 < l2 and h1 < h2 and c1 < l2
+    float h1 = high[1]
+    float l1 = low[1]
+    float c1 = close[1]
+
+    float h2 = high[2]
+    float l2 = low[2]
+
+    bool otfuStrict =
+         h1 > h2 and
+         l1 > l2 and
+         c1 > h2
+
+    bool otfdStrict =
+         l1 < l2 and
+         h1 < h2 and
+         c1 < l2
 
     if state == 1
-        // Currently OTFU – stays OTFU until a candle fails the strict OTFU test
-        if otfu_strict
+        if otfuStrict
             state := 1
         else
 
-            // Balance begins; anchor on the prior OTFU candle's extremes
-            state   := 0
+            state := 0
             refHigh := h2
-            refLow  := l2
-            // Check if this new candle already resolves the balance
+            refLow := l2
+
             if c1 > refHigh
+
                 state := 1
             else if c1 < refLow
                 state := -1
+
     else if state == -1
-        if otfd_strict
+        if otfdStrict
             state := -1
         else
-
-            state   := 0
+            state := 0
             refHigh := h2
-            refLow  := l2
-            if c1 > refHigh
+            refLow := l2
 
+            if c1 > refHigh
                 state := 1
             else if c1 < refLow
                 state := -1
+
     else
-        // In balance – check for breakout of stored anchor
+
         if not na(refHigh) and c1 > refHigh
             state := 1
         else if not na(refLow) and c1 < refLow
             state := -1
         else if na(refHigh)
-            // First bar of the script; seed anchors
             refHigh := h2
-
-            refLow  := l2
+            refLow := l2
 
     state
 
-// Pull the regime state from each higher timeframe
-mRegime = request.security(syminfo.tickerid, "M", f_regime(), lookahead = barmerge.lookahead_off)
-wRegime = request.security(syminfo.tickerid, "W", f_regime(), lookahead = barmerge.lookahead_off)
-dRegime = request.security(syminfo.tickerid, "D", f_regime(), lookahead = barmerge.lookahead_off)
+// Use only confirmed higher-timeframe information.
+int dRegime = request.security(
+     syminfo.tickerid,
+     "D",
+     f_regime(),
+     lookahead=barmerge.lookahead_off
+)
 
-// ─── Interpretation ───────────────────────────────────────────────────────
-f_label(r) => r ==  1 ? "OTF UP" : r == -1 ? "OTF DOWN" : "BALANCE"
-f_color(r) => r ==  1 ? bullCol  : r == -1 ? bearCol    : balCol
+int h4Regime = request.security(
+     syminfo.tickerid,
+     "240",
+     f_regime(),
+     lookahead=barmerge.lookahead_off
+)
 
-// Alignment score
-alignedUp   = mRegime ==  1 and wRegime ==  1 and dRegime ==  1
-alignedDown = mRegime == -1 and wRegime == -1 and dRegime == -1
-allBalance  = mRegime ==  0 and wRegime ==  0 and dRegime ==  0
+int h1Regime = request.security(
+     syminfo.tickerid,
+     "60",
+     f_regime(),
+     lookahead=barmerge.lookahead_off
+)
 
-// Setup recommendation based on Imre's playbook
-string setupText  = ""
-color  setupColor = balCol
+//=============================================================================
 
+// Regime interpretation
+//=============================================================================
+
+f_label(int regime) =>
+    regime == 1
+         ? "OTF UP"
+         : regime == -1
+             ? "OTF DOWN"
+             : "BALANCE"
+
+f_color(int regime) =>
+    regime == 1
+         ? bullCol
+         : regime == -1
+
+             ? bearCol
+             : balCol
+
+bool alignedUp =
+     dRegime == 1 and
+     h4Regime == 1 and
+     h1Regime == 1
+
+bool alignedDown =
+     dRegime == -1 and
+     h4Regime == -1 and
+     h1Regime == -1
+
+bool allBalance =
+     dRegime == 0 and
+     h4Regime == 0 and
+     h1Regime == 0
+
+bool allAligned =
+     alignedUp or alignedDown or allBalance
+
+int alignmentState =
+     alignedUp
+         ? 1
+         : alignedDown
+             ? -1
+             : allBalance
+                 ? 2
+                 : 0
+
+bool newAlignment =
+     alignmentState != 0 and
+     alignmentState != alignmentState[1]
+
+//=============================================================================
+// RTH range tracking
+//=============================================================================
+
+bool inRTH = not na(
+     time(timeframe.period, rthSession, sessionTz)
+)
+
+bool newRTH =
+     inRTH and (
+         bar_index == 0 or
+         not inRTH[1]
+     )
+
+bool completedRTH =
+     not inRTH and
+     bar_index > 0 and
+     inRTH[1]
+
+var float currentRthHigh = na
+var float currentRthLow = na
+var float lastRthRange = na
+var float lastRthPercentOfAverage = na
+
+var array<float> rthRanges = array.new_float()
+
+if newRTH
+    currentRthHigh := high
+    currentRthLow := low
+
+else if inRTH
+    currentRthHigh := na(currentRthHigh)
+         ? high
+         : math.max(currentRthHigh, high)
+
+    currentRthLow := na(currentRthLow)
+         ? low
+         : math.min(currentRthLow, low)
+
+if completedRTH and not na(currentRthHigh) and not na(currentRthLow)
+    float completedRange =
+         currentRthHigh - currentRthLow
+
+    lastRthRange := completedRange
+
+    array.push(
+         rthRanges,
+         completedRange
+    )
+
+    if array.size(rthRanges) > rthLookback
+        array.shift(rthRanges)
+
+    float updatedRthAverage =
+         f_arrayAverage(rthRanges)
+
+
+    lastRthPercentOfAverage :=
+         not na(updatedRthAverage) and updatedRthAverage > 0
+         ? completedRange / updatedRthAverage * 100.0
+         : na
+
+float averageRthRange =
+     f_arrayAverage(rthRanges)
+
+//=============================================================================
+// Overnight Globex range tracking
+//=============================================================================
+
+
+bool inGlobex = not na(
+     time(timeframe.period, globexSession, sessionTz)
+)
+
+bool newGlobex =
+     inGlobex and (
+         bar_index == 0 or
+         not inGlobex[1]
+     )
+
+bool completedGlobex =
+     not inGlobex and
+     bar_index > 0 and
+     inGlobex[1]
+
+
+var float currentGlobexHigh = na
+var float currentGlobexLow = na
+var float lastCompletedGlobexRange = na
+var float lastGlobexPercentOfAverage = na
+
+var array<float> globexRanges = array.new_float()
+
+// This resets the current overnight range when Globex begins at 6:00 PM.
+if newGlobex
+    currentGlobexHigh := high
+    currentGlobexLow := low
+
+else if inGlobex
+    currentGlobexHigh := na(currentGlobexHigh)
+         ? high
+
+         : math.max(currentGlobexHigh, high)
+
+    currentGlobexLow := na(currentGlobexLow)
+         ? low
+         : math.min(currentGlobexLow, low)
+
+float activeGlobexRange =
+     not na(currentGlobexHigh) and
+     not na(currentGlobexLow)
+     ? currentGlobexHigh - currentGlobexLow
+     : na
+
+if completedGlobex and not na(activeGlobexRange)
+    lastCompletedGlobexRange := activeGlobexRange
+
+    array.push(
+         globexRanges,
+         activeGlobexRange
+    )
+
+    if array.size(globexRanges) > globexLookback
+        array.shift(globexRanges)
+
+    float updatedGlobexAverage =
+         f_arrayAverage(globexRanges)
+
+    lastGlobexPercentOfAverage :=
+         not na(updatedGlobexAverage) and updatedGlobexAverage > 0
+         ? activeGlobexRange / updatedGlobexAverage * 100.0
+         : na
+
+float averageGlobexRange =
+     f_arrayAverage(globexRanges)
+
+// During Globex, use the live evolving range.
+// After 9:30 AM, retain the completed overnight range.
+float displayedGlobexRange =
+
+     inGlobex
+         ? activeGlobexRange
+         : lastCompletedGlobexRange
+
+float currentGlobexPercentOfAverage =
+     inGlobex
+         ? (
+             not na(averageGlobexRange) and
+
+             averageGlobexRange > 0 and
+             not na(activeGlobexRange)
+                 ? activeGlobexRange /
+                   averageGlobexRange *
+                   100.0
+                 : na
+         )
+         : lastGlobexPercentOfAverage
+
+float currentGlobexPercentOfRthAdr =
+     not na(displayedGlobexRange) and
+     not na(averageRthRange) and
+     averageRthRange > 0
+         ? displayedGlobexRange /
+           averageRthRange *
+           100.0
+         : na
+
+//=============================================================================
+// Data readiness
+//=============================================================================
+
+int minimumRthSamples =
+     math.min(5, rthLookback)
+
+int minimumGlobexSamples =
+     math.min(5, globexLookback)
+
+bool enoughRthData =
+     array.size(rthRanges) >= minimumRthSamples
+
+bool enoughGlobexData =
+
+     array.size(globexRanges) >= minimumGlobexSamples
+
+bool enoughRangeData =
+     enoughRthData and enoughGlobexData
+
+//=============================================================================
+// Compression and expansion analysis
+//=============================================================================
+
+bool priorRthCompressed =
+     enoughRthData and
+     not na(lastRthPercentOfAverage) and
+     lastRthPercentOfAverage <= compressionThreshold
+
+bool currentGlobexCompressed =
+     enoughGlobexData and
+
+     not na(currentGlobexPercentOfAverage) and
+     currentGlobexPercentOfAverage <= compressionThreshold
+
+bool globexAlreadyExpanded =
+     enoughGlobexData and
+     not na(currentGlobexPercentOfAverage) and
+     currentGlobexPercentOfAverage >= expansionThreshold
+
+bool dualCompression =
+     priorRthCompressed and
+     currentGlobexCompressed
+
+bool elevatedExpansionPotential =
+     enoughRangeData and (
+         priorRthCompressed or
+         currentGlobexCompressed
+     )
+
+bool highExpansionPotential =
+     enoughRangeData and
+     dualCompression
+
+bool newHighExpansionPotential =
+
+     highExpansionPotential and
+     not highExpansionPotential[1]
+
+//=============================================================================
+// Expansion outlook
+
+//=============================================================================
+
+string expansionText = ""
+color expansionColor = balCol
+
+if not enoughRangeData
+    expansionText :=
+         "COLLECTING RANGE DATA\n" +
+         "RTH samples: " +
+         str.tostring(array.size(rthRanges)) +
+         "/" +
+         str.tostring(minimumRthSamples) +
+         " | Globex: " +
+         str.tostring(array.size(globexRanges)) +
+         "/" +
+         str.tostring(minimumGlobexSamples)
+
+    expansionColor := balCol
+
+else if dualCompression
+    expansionText :=
+         "HIGH EXPANSION POTENTIAL\n" +
+         "Prior RTH and current Globex are compressed"
+
+    expansionColor := compressionCol
+
+
+else if currentGlobexCompressed
+    expansionText :=
+         "ELEVATED EXPANSION POTENTIAL\n" +
+         "Current Globex range is compressed"
+
+    expansionColor := compressionCol
+
+else if priorRthCompressed
+    expansionText :=
+         "ELEVATED EXPANSION POTENTIAL\n" +
+         "Prior RTH range was compressed"
+
+    expansionColor := compressionCol
+
+else if globexAlreadyExpanded
+    expansionText :=
+         "OVERNIGHT EXPANSION ACTIVE\n" +
+         "Price discovery may already be underway"
+
+    expansionColor := expansionCol
+
+else
+    expansionText :=
+         "NORMAL RANGE CONDITIONS\n" +
+         "No major compression or expansion signal"
+
+    expansionColor := balCol
+
+//=============================================================================
+
+// Setup recommendation
+//=============================================================================
+
+
+string setupText = ""
+color setupColor = balCol
 
 if alignedUp
-    setupText  := "✓ FULL BULL ALIGNMENT\n• Momentum breakouts (long)\n• Pullbacks to prior value (long)\n• Do NOT fade strength / no shorts"
+    setupText :=
+         "FULL BULL ALIGNMENT\n" +
+         "• Favor long expansion and continuation\n" +
+         "• Buy accepted pullbacks toward value\n" +
+         "• Avoid fading sustained strength"
+
     setupColor := bullCol
+
 else if alignedDown
-    setupText  := "✓ FULL BEAR ALIGNMENT\n• Momentum breakdowns (short)\n• Pullbacks to prior value (short)\n• Do NOT fade weakness / no longs"
+
+    setupText :=
+         "FULL BEAR ALIGNMENT\n" +
+         "• Favor short expansion and continuation\n" +
+         "• Sell accepted pullbacks toward value\n" +
+
+         "• Avoid fading sustained weakness"
+
     setupColor := bearCol
 
 else if allBalance
-    setupText  := "◆ FULL BALANCE\n• Fade extremes of the range\n• Short VAH → target VAL\n• Long VAL → target VAH\n• Avoid momentum / breakout plays"
+    setupText :=
+         "FULL BALANCE ALIGNMENT\n" +
+         "• Daily, 4H, and Hourly are balanced\n" +
+         "• Compression can precede a range break\n" +
+         "• Direction requires breakout acceptance"
+
     setupColor := balCol
+
 else
-    // Mixed – lean on the daily but wait for alignment
-    dailyBias = dRegime ==  1 ? "bullish" : dRegime == -1 ? "bearish" : "neutral"
-    setupText := "⚠ MIXED REGIME – Sit on hands\n• Timeframes disagree\n• Daily bias: " + dailyBias + "\n• Wait for multi-TF alignment\n• Reduce size or skip session"
+    string dailyBias =
+         dRegime == 1
+             ? "bullish"
+             : dRegime == -1
+
+                 ? "bearish"
+                 : "neutral"
+
+    setupText :=
+         "MIXED REGIME\n" +
+         "• Higher timeframes disagree\n" +
+         "• Daily bias: " +
+         dailyBias +
+         "\n• Reduce directional conviction"
+
     setupColor := color.new(color.orange, 0)
 
-// ─── Table ────────────────────────────────────────────────────────────────
-var table t = table.new(f_pos(tblPosIn), 2, showLegend ? 6 : 5, border_width = 1, frame_color = color.new(color.black, 50), frame_width = 1)
+//=============================================================================
+// Table
+//=============================================================================
+
+int tableRows =
+     showLegend
+         ? 12
+         : 11
+
+var table t = table.new(
+     f_pos(tblPosIn),
+     columns=2,
+     rows=tableRows,
+     border_width=1,
+     frame_color=color.new(color.black, 50),
+     frame_width=1
+)
+
+if barstate.isfirst
+    table.merge_cells(
+         t,
+         0,
+         10,
+         1,
+         10
+    )
+
+    if showLegend
+        table.merge_cells(
+             t,
+             0,
+             11,
+             1,
+             11
+        )
 
 if barstate.islast
-    fs = f_font(fontSizeIn)
+    string fs = f_font(fontSizeIn)
+
+    string alignmentText =
+         alignedUp
+             ? "★ 3/3 BULL"
+
+             : alignedDown
+                 ? "★ 3/3 BEAR"
+
+                 : allBalance
+                     ? "◆ 3/3 BALANCE"
+                     : "MIXED"
+
+    color alignmentColor =
+         allAligned
+             ? setupColor
+             : color.new(color.orange, 0)
+
+    color rthRangeColor =
+         priorRthCompressed
+             ? compressionCol
+             : balCol
+
+    color globexRangeColor =
+         currentGlobexCompressed
+             ? compressionCol
+             : globexAlreadyExpanded
+                 ? expansionCol
+                 : balCol
 
     // Header
+    table.cell(
+         t,
+         0,
+         0,
+         "TIMEFRAME",
+         bgcolor=headerCol,
+         text_color=textCol,
+         text_size=fs
+    )
 
-    table.cell(t, 0, 0, "TIMEFRAME", bgcolor = headerCol, text_color = textCol, text_size = fs)
-    table.cell(t, 1, 0, "REGIME",    bgcolor = headerCol, text_color = textCol, text_size = fs)
 
-    // Monthly
-
-    table.cell(t, 0, 1, "Monthly",         bgcolor = color.new(#2a2e39, 0), text_color = textCol, text_size = fs)
-    table.cell(t, 1, 1, f_label(mRegime),  bgcolor = f_color(mRegime),      text_color = color.white, text_size = fs)
-
-    table.cell(t, 0, 2, "Weekly",          bgcolor = color.new(#2a2e39, 0), text_color = textCol, text_size = fs)
-    table.cell(t, 1, 2, f_label(wRegime),  bgcolor = f_color(wRegime),      text_color = color.white, text_size = fs)
+    table.cell(
+         t,
+         1,
+         0,
+         "REGIME / RANGE",
+         bgcolor=headerCol,
+         text_color=textCol,
+         text_size=fs
+    )
 
     // Daily
-    table.cell(t, 0, 3, "Daily",           bgcolor = color.new(#2a2e39, 0), text_color = textCol, text_size = fs)
-    table.cell(t, 1, 3, f_label(dRegime),  bgcolor = f_color(dRegime),      text_color = color.white, text_size = fs)
+    table.cell(
+         t,
+         0,
+         1,
+         "Daily",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
 
-    // Alignment summary row
-    alignTxt = alignedUp ? "★ 3/3 BULL" : alignedDown ? "★ 3/3 BEAR" : allBalance ? "◆ 3/3 BALANCE" : "MIXED"
-    table.cell(t, 0, 4, "Alignment",       bgcolor = headerCol,             text_color = textCol,   text_size = fs)
+    table.cell(
+         t,
+         1,
+         1,
+         f_label(dRegime),
+         bgcolor=f_color(dRegime),
+         text_color=color.white,
+         text_size=fs
+    )
 
-    table.cell(t, 1, 4, alignTxt,          bgcolor = setupColor,            text_color = color.white, text_size = fs)
+    // 4H
+    table.cell(
+         t,
+         0,
+         2,
+         "4H",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
 
-    // Recommendation
+    table.cell(
+         t,
+         1,
+         2,
+         f_label(h4Regime),
+         bgcolor=f_color(h4Regime),
+         text_color=color.white,
+         text_size=fs
+    )
+
+    // Hourly
+    table.cell(
+         t,
+         0,
+         3,
+         "Hourly",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
+
+    table.cell(
+         t,
+         1,
+         3,
+         f_label(h1Regime),
+         bgcolor=f_color(h1Regime),
+         text_color=color.white,
+         text_size=fs
+    )
+
+    // Alignment
+    table.cell(
+         t,
+         0,
+         4,
+
+         "Alignment",
+         bgcolor=headerCol,
+         text_color=textCol,
+         text_size=fs
+    )
+
+
+    table.cell(
+         t,
+         1,
+         4,
+         alignmentText,
+         bgcolor=alignmentColor,
+         text_color=color.white,
+
+         text_size=fs
+    )
+
+    // RTH ADR
+    table.cell(
+         t,
+         0,
+         5,
+         "RTH ADR (" +
+         str.tostring(rthLookback) +
+         ")",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
+
+    table.cell(
+         t,
+         1,
+         5,
+         f_points(averageRthRange),
+         bgcolor=balCol,
+         text_color=color.white,
+         text_size=fs
+    )
+
+    // Previous RTH
+    table.cell(
+         t,
+         0,
+         6,
+         "Previous RTH",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+
+         text_size=fs
+    )
+
+    table.cell(
+
+         t,
+         1,
+         6,
+         f_points(lastRthRange) +
+         " | " +
+         f_percent(lastRthPercentOfAverage),
+         bgcolor=rthRangeColor,
+         text_color=color.white,
+         text_size=fs
+    )
+
+    // Average Globex
+    table.cell(
+         t,
+         0,
+         7,
+         "Avg Globex (" +
+         str.tostring(globexLookback) +
+         ")",
+
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
+
+    table.cell(
+         t,
+         1,
+         7,
+         f_points(averageGlobexRange),
+         bgcolor=balCol,
+         text_color=color.white,
+         text_size=fs
+    )
+
+
+    // Current Globex
+    table.cell(
+
+         t,
+         0,
+         8,
+         inGlobex
+             ? "Current Globex"
+             : "Last Globex",
+         bgcolor=color.new(#2a2e39, 0),
+
+         text_color=textCol,
+         text_size=fs
+    )
+
+    table.cell(
+         t,
+         1,
+         8,
+         f_points(displayedGlobexRange) +
+         " | " +
+         f_percent(currentGlobexPercentOfAverage),
+         bgcolor=globexRangeColor,
+         text_color=color.white,
+         text_size=fs
+    )
+
+
+    // Globex versus RTH ADR
+    table.cell(
+         t,
+         0,
+         9,
+         "Globex / ADR",
+         bgcolor=color.new(#2a2e39, 0),
+         text_color=textCol,
+         text_size=fs
+    )
+
+    table.cell(
+         t,
+         1,
+         9,
+         f_percent(currentGlobexPercentOfRthAdr),
+
+         bgcolor=globexRangeColor,
+         text_color=color.white,
+         text_size=fs
+    )
+
+
+    // Expansion outlook
+    table.cell(
+         t,
+         0,
+         10,
+         expansionText,
+         bgcolor=color.new(expansionColor, 5),
+         text_color=color.white,
+         text_size=fs,
+         text_halign=text.align_left
+
+    )
+
+    // Regime recommendation
     if showLegend
-        table.merge_cells(t, 0, 5, 1, 5)
-        table.cell(t, 0, 5, setupText, bgcolor = color.new(#1e222d, 10), text_color = textCol, text_size = fs, text_halign = text.align_left)
+        table.cell(
 
-// ─── Alerts ───────────────────────────────────────────────────────────────
-alertcondition(alignedUp   and not alignedUp[1],   "Full Bull Alignment",    "All 3 timeframes now One Time Framing UP")
+             t,
+             0,
+             11,
+             setupText,
+             bgcolor=color.new(setupColor, 10),
+             text_color=textCol,
+             text_size=fs,
+             text_halign=text.align_left
+        )
 
-alertcondition(alignedDown and not alignedDown[1], "Full Bear Alignment",    "All 3 timeframes now One Time Framing DOWN")
+//=============================================================================
+// Alerts
+//=============================================================================
 
-alertcondition(allBalance  and not allBalance[1],  "Full Balance",           "All 3 timeframes now in BALANCE")
+alertcondition(
+     alignedUp and not alignedUp[1],
+     "Full Bull Alignment",
+     "Daily, 4H, and Hourly are now One Time Framing UP."
+)
+
+alertcondition(
+     alignedDown and not alignedDown[1],
+     "Full Bear Alignment",
+     "Daily, 4H, and Hourly are now One Time Framing DOWN."
+)
+
+alertcondition(
+     allBalance and not allBalance[1],
+     "Full Balance Alignment",
+     "Daily, 4H, and Hourly are now aligned in BALANCE."
+)
+
+alertcondition(
+     newAlignment,
+     "New Three-Timeframe Alignment",
+     "Daily, 4H, and Hourly have entered a matching regime. Check the indicator table for direction."
+)
+
+alertcondition(
+     newHighExpansionPotential,
+     "RTH and Globex Compression",
+     "Prior RTH and current Globex ranges are compressed. Expansion potential is elevated."
+)
 
