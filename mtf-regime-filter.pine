@@ -152,7 +152,6 @@ if barstate.islast
     table.cell(t, 0, 1, "Monthly",         bgcolor = color.new(#2a2e39, 0), text_color = textCol, text_size = fs)
     table.cell(t, 1, 1, f_label(mRegime),  bgcolor = f_color(mRegime),      text_color = color.white, text_size = fs)
 
-    // Weekly
     table.cell(t, 0, 2, "Weekly",          bgcolor = color.new(#2a2e39, 0), text_color = textCol, text_size = fs)
     table.cell(t, 1, 2, f_label(wRegime),  bgcolor = f_color(wRegime),      text_color = color.white, text_size = fs)
 
